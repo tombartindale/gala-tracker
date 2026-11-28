@@ -11,6 +11,8 @@ const router = createRouter({
     { path: '/gala/:galaId', name: 'gala', component: GalaView },
     { path: '/gala/:galaId/swimmer/:name', name: 'gala-swimmer', component: GalaView },
     { path: '/gala/:galaId/club/:club', name: 'gala-club', component: GalaView },
+    // Cross-gala history for one swimmer (?club=<club key> when several share the name)
+    { path: '/profile/:name', name: 'profile', component: () => import('./views/SwimmerProfileView.vue') },
     { path: '/me', name: 'me', component: () => import('./views/MeView.vue') },
     { path: '/admin', name: 'admin', component: () => import('./views/AdminView.vue'), meta: { admin: true } },
   ],

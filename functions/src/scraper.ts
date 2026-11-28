@@ -1,7 +1,7 @@
 import { fetchPage } from './http'
 import { htmParser } from './parsers/htm'
 import { lenexParser } from './parsers/lenex'
-import type { GalaFormat, GalaParser, SwimData } from './types'
+import type { GalaFormat, GalaParser, SwimData, SwimResult } from './types'
 
 export * from './types'
 
@@ -30,6 +30,22 @@ export interface PollResult extends SwimData {
   counts: ScrapeCounts
 }
 
+/**
+ * Results carry `timestamp` = when we first saw that event's results. Re-scrapes would otherwise
+ * restamp them every poll, and the app uses this time to judge how far racing has progressed.
+ */
+function keepFirstSeen(
+  fresh: Record<string, SwimResult[]>,
+  previous: Record<string, SwimResult[]> | undefined,
+): Record<string, SwimResult[]> {
+  const out: Record<string, SwimResult[]> = {}
+  for (const [id, results] of Object.entries(fresh)) {
+    const prevStamps = (previous?.[id] ?? []).map(r => r.timestamp).filter(Boolean).sort()
+    out[id] = prevStamps.length ? results.map(r => ({ ...r, timestamp: prevStamps[0] })) : results
+  }
+  return out
+}
+
 export async function pollAll(currentData: Partial<SwimData>, baseUrl: string, format?: GalaFormat): Promise<PollResult> {
   const parser = await chooseParser(baseUrl, format)
   console.log(`Scraping ${baseUrl} as ${parser.format}`)
@@ -51,7 +67,7 @@ export async function pollAll(currentData: Partial<SwimData>, baseUrl: string, f
     last_updated: new Date().toISOString(),
     events: parsed.events, sessions: parsed.sessions, title: parsed.title,
     // Keep previously scraped data for events the site no longer (or doesn't yet) publish
-    all_results: { ...(currentData.all_results || {}), ...parsed.results },
+    all_results: { ...(currentData.all_results || {}), ...keepFirstSeen(parsed.results, currentData.all_results) },
     start_lists: { ...(currentData.start_lists || {}), ...parsed.startLists },
   }
 }

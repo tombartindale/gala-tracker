@@ -31,6 +31,18 @@ async function chooseParser(baseUrl, format) {
     const index = (await (0, http_1.fetchPage)(baseUrl)) || '';
     return PARSERS.find(p => p.detect(index)) || htm_1.htmParser;
 }
+/**
+ * Results carry `timestamp` = when we first saw that event's results. Re-scrapes would otherwise
+ * restamp them every poll, and the app uses this time to judge how far racing has progressed.
+ */
+function keepFirstSeen(fresh, previous) {
+    const out = {};
+    for (const [id, results] of Object.entries(fresh)) {
+        const prevStamps = (previous?.[id] ?? []).map(r => r.timestamp).filter(Boolean).sort();
+        out[id] = prevStamps.length ? results.map(r => ({ ...r, timestamp: prevStamps[0] })) : results;
+    }
+    return out;
+}
 async function pollAll(currentData, baseUrl, format) {
     const parser = await chooseParser(baseUrl, format);
     console.log(`Scraping ${baseUrl} as ${parser.format}`);
@@ -52,7 +64,7 @@ async function pollAll(currentData, baseUrl, format) {
         last_updated: new Date().toISOString(),
         events: parsed.events, sessions: parsed.sessions, title: parsed.title,
         // Keep previously scraped data for events the site no longer (or doesn't yet) publish
-        all_results: { ...(currentData.all_results || {}), ...parsed.results },
+        all_results: { ...(currentData.all_results || {}), ...keepFirstSeen(parsed.results, currentData.all_results) },
         start_lists: { ...(currentData.start_lists || {}), ...parsed.startLists },
     };
 }

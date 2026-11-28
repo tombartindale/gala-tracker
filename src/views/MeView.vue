@@ -32,7 +32,7 @@
         <p class="muted">Tap <strong>☆ Follow</strong> on any swimmer's card in the results to add them here.</p>
         <ul v-if="prefs.swimmers.length" class="swimmer-list">
           <li v-for="key in sortedSwimmers" :key="key">
-            <router-link :to="{ name: 'swimmer', params: { name: titleCase(key) } }">{{ titleCase(key) }}</router-link>
+            <router-link :to="{ name: 'profile', params: { name: titleCase(key) } }">{{ titleCase(key) }}</router-link>
             <button class="btn-ghost" @click="unfollowSwimmer(key)">Remove</button>
           </li>
         </ul>

@@ -1,6 +1,6 @@
 <template>
   <div class="topbar">
-    <router-link v-if="route.name === 'admin' || route.name === 'me'" to="/" class="topbar-link">← Results</router-link>
+    <router-link v-if="route.name === 'admin' || route.name === 'me' || route.name === 'profile'" to="/" class="topbar-link">← Results</router-link>
     <span class="topbar-spacer" />
     <template v-if="authReady">
       <button v-if="!user" class="topbar-btn" @click="onSignIn">Sign in</button>

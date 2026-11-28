@@ -27,6 +27,15 @@ service cloud.firestore {
         && request.resource.data.emails.size() > 0;
     }
 
+    // Club name aliases (variant spelling → canonical name): public read, admin write
+    match /config/club_aliases {
+      allow read: if true;
+      allow write: if isAdmin()
+        && request.resource.data.keys().hasOnly(['aliases'])
+        && request.resource.data.aliases is map
+        && request.resource.data.aliases.size() <= 500;
+    }
+
     // NB: no wildcard /config/{doc} rule — rules are OR'ed, so one would expose config/admins.
 
     // Scraper health, written by the function

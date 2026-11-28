@@ -90,6 +90,7 @@ The seed script writes a single document to `config/scraper` with a `galas` arra
 | `format` | string | _(optional)_ `htm` or `lenex` — skips auto-detection (see below) |
 | `skip_warmup` | boolean | _(optional)_ No warmup before the first race (heat ETAs start at session time) |
 | `warmup_mins` | number | _(optional)_ Warmup minutes before racing starts (default: 90) |
+| `heat_overhead_secs` | number | _(optional)_ Seconds added to each heat's slowest swim for changeover (default: 45) |
 
 ### Supported results-site formats
 

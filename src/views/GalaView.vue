@@ -190,6 +190,7 @@ import { db } from '../firebase'
 import { useRoute, useRouter } from 'vue-router'
 import SwimmerCard from '../components/SwimmerCard.vue'
 import { usePrefs } from '../composables/usePrefs'
+import { makeClubResolver, type ClubAliases } from '../matching'
 import type { SwimmerData, HeatScheduleItem, SwimResult, StartListEntry } from '../types'
 
 const route = useRoute()
@@ -208,14 +209,15 @@ function parseRelayCode(name: string) {
 }
 
 const HEAT_DURATION: Record<string, number> = { '50m': 3.5, '100m': 5.5, 'default': 4.5 }
-const HEAT_OVERHEAD = 0.75 // minutes added per heat beyond the slowest swim time (blocks, start, recovery)
+const DEFAULT_HEAT_OVERHEAD_SECS = 45 // added per heat beyond the slowest swim time (blocks, start, recovery); per-gala heat_overhead_secs overrides
 const EVENT_BUFFER = 2
 const DEFAULT_WARMUP_MINS = 90 // fallback if not specified on the gala document (warmup_mins field)
 
 // ── Firestore bindings ────────────────────────────────────────────────────────
 
-interface GalaConfig { gala_id: string; race_dates: string[]; skip_warmup?: boolean; warmup_mins?: number }
+interface GalaConfig { gala_id: string; race_dates: string[]; skip_warmup?: boolean; warmup_mins?: number; heat_overhead_secs?: number }
 const config = useDocument<{ galas: GalaConfig[] }>(doc(db, 'config', 'scraper'))
+const clubAliases = useDocument<{ aliases: ClubAliases }>(doc(db, 'config', 'club_aliases'))
 
 function todayUK() { return new Date().toLocaleDateString('en-GB') }
 
@@ -318,21 +320,9 @@ const allSwimmers = computed<Map<string, SwimmerData>>(() => {
   for (const entries of Object.values(allStartLists.value))
     for (const e of entries) if (e.club) allClubNames.add(e.club)
 
-  // Build a normalization map: short/abbreviated name → longest matching name.
-  // "Darlington" → "Darlington SC", "Northall'ton" → "Northallerton SC", etc.
-  const clubNorm = new Map<string, string>()
-  for (const club of allClubNames) {
-    const lc = club.toLowerCase()
-    const prefix = lc.includes("'") ? lc.split("'")[0] : lc
-    let best = club
-    for (const other of allClubNames) {
-      if (other !== club && other.toLowerCase().startsWith(prefix) && other.length > best.length)
-        best = other
-    }
-    clubNorm.set(club, best)
-  }
-
-  const normalizeClub = (club: string) => clubNorm.get(club) ?? club
+  // Every spelling of a club ("Darlington", "Darlington SC", "Northall'ton") → its fullest spelling
+  const resolver = makeClubResolver(allClubNames, clubAliases.value?.aliases ?? {})
+  const normalizeClub = (club: string) => (club ? resolver.display(club) : club)
 
   const swimmers = new Map<string, SwimmerData>()
 
@@ -377,6 +367,8 @@ const heatSchedule = computed<HeatScheduleItem[]>(() => {
 
   const sessions: { session_number: number; date: string; start_time: string; events: string[] }[] = gala.value.sessions || []
   const eventOrder = Object.keys(gala.value.events).sort((a, b) => parseInt(a) - parseInt(b))
+  const galaConfig = config.value?.galas?.find(g => g.gala_id === galaId.value)
+  const HEAT_OVERHEAD = (galaConfig?.heat_overhead_secs ?? DEFAULT_HEAT_OVERHEAD_SECS) / 60 // minutes
 
   function parseSessionStart(date: string, time: string): Date | null {
     const dp = date.match(/^(\d+)\/(\d+)\/(\d+)$/)
@@ -395,7 +387,6 @@ if (sessions.length) {
     for (const s of [...sessions].sort((a, b) => a.session_number - b.session_number)) {
       const ids = eventOrder.filter(id => s.events.includes(id))
       const rawStart = parseSessionStart(s.date, s.start_time)
-      const galaConfig = config.value?.galas?.find(g => g.gala_id === galaId.value)
       const warmupMins = galaConfig?.skip_warmup ? 0 : (galaConfig?.warmup_mins ?? (gala.value as any)?.warmup_mins ?? DEFAULT_WARMUP_MINS)
       const sessionStart = rawStart ? new Date(rawStart.getTime() + warmupMins * 60_000) : null
 groups.push({ sessionStart, eventIds: ids })

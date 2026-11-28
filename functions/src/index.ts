@@ -16,6 +16,10 @@ interface GalaConfig {
   format?: GalaFormat;
   skip_warmup?: boolean;
   warmup_mins?: number;
+  // Seconds added to each heat's slowest swim for changeover, used by the app's heat ETAs
+  heat_overhead_secs?: number;
+  // Pool length, used by swimmer history in the app; absent = short course
+  course?: "LC";
 }
 
 type Trigger = "schedule" | "manual";

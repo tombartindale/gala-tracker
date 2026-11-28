@@ -9,6 +9,8 @@
             :title="following ? 'Unfollow' : 'Follow this swimmer'" @click="$emit('toggleFollow')">
             {{ following ? '★ Following' : '☆ Follow' }}
           </button>
+          <router-link v-if="canFollow" class="history-link" :to="{ name: 'profile', params: { name: data.displayName } }"
+            title="Times across every gala">History</router-link>
         </h2>
         <p class="swimmer-club">
           <span v-if="data.club" class="club-badge" @click="$emit('filterClub', data.club)">{{ data.club }}</span>
@@ -304,4 +306,6 @@ function placeClass(place: string) {
 .follow-btn { margin-left: 10px; background: transparent; border: 1px solid rgba(255,193,7,0.5); color: #ffc107; border-radius: 6px; padding: 2px 10px; font-size: 0.8rem; font-weight: 500; cursor: pointer; vertical-align: middle; }
 .follow-btn:hover { background: rgba(255,193,7,0.12); }
 .follow-btn.following { background: rgba(255,193,7,0.2); }
+.history-link { margin-left: 8px; border: 1px solid rgba(0,217,255,0.5); color: #00d9ff; border-radius: 6px; padding: 2px 10px; font-size: 0.8rem; font-weight: 500; text-decoration: none; vertical-align: middle; }
+.history-link:hover { background: rgba(0,217,255,0.12); }
 </style>

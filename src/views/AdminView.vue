@@ -30,7 +30,9 @@
           <div class="gala-meta">
             <span>📅 {{ g.race_dates.join(', ') || 'no dates' }}</span>
             <span>Format: {{ g.format || 'auto' }}</span>
+            <span>Pool: {{ g.course === 'LC' ? 'long course' : 'short course' }}</span>
             <span>Warmup: {{ g.skip_warmup ? 'none' : `${g.warmup_mins ?? 90} min` }}</span>
+            <span>Between heats: {{ g.heat_overhead_secs ?? 45 }}s</span>
           </div>
 
           <div v-if="status[g.gala_id]" class="gala-status">
@@ -99,6 +101,14 @@
             <option value="lenex">LENEX XML (swim-results.js)</option>
           </select>
         </label>
+        <label>
+          <span>Pool length</span>
+          <select v-model="form.course">
+            <option value="SC">Short course (25m)</option>
+            <option value="LC">Long course (50m)</option>
+          </select>
+          <small>Long-course times are kept separate in swimmer history.</small>
+        </label>
         <div class="field">
           <span>Warmup before racing</span>
           <label class="inline"><input v-model="form.skip_warmup" type="checkbox" /> No warmup (session start = first race)</label>
@@ -107,12 +117,36 @@
           </label>
           <small>Used to estimate heat start times.</small>
         </div>
+        <label>
+          <span>Time between heats (seconds)</span>
+          <input v-model.number="form.heat_overhead_secs" type="number" min="0" max="300" class="narrow" />
+          <small>Added to the slowest swim in each heat for getting out, whistles and the start. Raise it if estimates run early.</small>
+        </label>
         <p v-if="formError" class="error">{{ formError }}</p>
         <div class="form-actions">
           <button class="btn-primary" type="submit" :disabled="saving">{{ saving ? 'Saving…' : 'Save' }}</button>
           <button class="btn-ghost" type="button" @click="form = null">Cancel</button>
         </div>
       </form>
+    </section>
+
+    <!-- ── Club aliases ──────────────────────────────────────────────────── -->
+    <section class="panel">
+      <h2>Club name aliases</h2>
+      <p class="muted">Club spellings that differ between results sites are matched automatically ("Tynemouth", "Tynemouth ASC").
+        Add an alias for any the app misses, so swimmers are matched across galas.</p>
+      <ul v-if="aliasList.length" class="admin-list">
+        <li v-for="[variant, canonical] in aliasList" :key="variant">
+          “{{ variant }}” → <strong>{{ canonical }}</strong>
+          <button class="btn-ghost btn-danger" @click="removeAlias(variant)">Remove</button>
+        </li>
+      </ul>
+      <form class="row" @submit.prevent="addAlias">
+        <input v-model.trim="newAlias.variant" placeholder="Spelling on results, e.g. Tyne'th" required />
+        <input v-model.trim="newAlias.canonical" placeholder="Club name, e.g. Tynemouth ASC" required />
+        <button class="btn-primary" type="submit">Add alias</button>
+      </form>
+      <p v-if="aliasError" class="error">{{ aliasError }}</p>
     </section>
 
     <!-- ── Admins ────────────────────────────────────────────────────────── -->
@@ -147,7 +181,9 @@ import { useAuth } from '../composables/useAuth'
 type Format = '' | 'htm' | 'lenex'
 interface GalaConfig {
   gala_id: string; base_url: string; race_dates: string[]
-  format?: 'htm' | 'lenex'; skip_warmup?: boolean; warmup_mins?: number
+  format?: 'htm' | 'lenex'; skip_warmup?: boolean; warmup_mins?: number; heat_overhead_secs?: number
+  /** absent = short course */
+  course?: 'LC'
   [k: string]: unknown
 }
 interface ScrapeStatus {
@@ -232,7 +268,7 @@ async function scrapeNow(galaId: string) {
 }
 
 // ── add / edit ───────────────────────────────────────────────────────────────
-interface Form { gala_id: string; base_url: string; dates: string[]; format: Format; skip_warmup: boolean; warmup_mins: number }
+interface Form { gala_id: string; base_url: string; dates: string[]; format: Format; course: 'SC' | 'LC'; skip_warmup: boolean; warmup_mins: number; heat_overhead_secs: number }
 const form = ref<Form | null>(null)
 const editingId = ref<string | null>(null)
 const formError = ref('')
@@ -254,14 +290,15 @@ async function openForm(f: Form, id: string | null) {
 }
 
 function startAdd() {
-  openForm({ gala_id: '', base_url: '', dates: [new Date().toISOString().slice(0, 10)], format: '', skip_warmup: false, warmup_mins: 90 }, null)
+  openForm({ gala_id: '', base_url: '', dates: [new Date().toISOString().slice(0, 10)], format: '', course: 'SC', skip_warmup: false, warmup_mins: 90, heat_overhead_secs: 45 }, null)
 }
 
 function startEdit(g: GalaConfig) {
   openForm({
     gala_id: g.gala_id, base_url: g.base_url,
     dates: g.race_dates.length ? g.race_dates.map(toISO) : [new Date().toISOString().slice(0, 10)],
-    format: g.format ?? '', skip_warmup: !!g.skip_warmup, warmup_mins: g.warmup_mins ?? 90,
+    format: g.format ?? '', course: g.course === 'LC' ? 'LC' : 'SC', skip_warmup: !!g.skip_warmup, warmup_mins: g.warmup_mins ?? 90,
+    heat_overhead_secs: g.heat_overhead_secs ?? 45,
   }, g.gala_id)
 }
 
@@ -286,10 +323,12 @@ async function saveGala() {
       if (!editingId.value && idx !== -1) throw new Error(`A gala with ID "${f.gala_id}" already exists`)
       // Keep any fields this form doesn't know about; drop optional ones that are unset
       const entry: GalaConfig = { ...(idx !== -1 ? list[idx] : {}), gala_id: f.gala_id, base_url: url, race_dates: dates }
-      delete entry.format; delete entry.skip_warmup; delete entry.warmup_mins
+      delete entry.format; delete entry.skip_warmup; delete entry.warmup_mins; delete entry.course; delete entry.heat_overhead_secs
       if (f.format) entry.format = f.format
+      if (f.course === 'LC') entry.course = 'LC'
       if (f.skip_warmup) entry.skip_warmup = true
       else if (Number.isFinite(f.warmup_mins) && f.warmup_mins !== 90) entry.warmup_mins = f.warmup_mins
+      if (Number.isFinite(f.heat_overhead_secs) && f.heat_overhead_secs !== 45) entry.heat_overhead_secs = f.heat_overhead_secs
       if (idx === -1) list.push(entry); else list[idx] = entry
       tx.set(configRef, { galas: list })
     })
@@ -313,6 +352,38 @@ async function removeGala(galaId: string) {
   } catch (e: any) {
     alert(`Remove failed: ${e?.message ?? e}`)
   }
+}
+
+// ── club aliases ─────────────────────────────────────────────────────────────
+const aliasesRef = doc(db, 'config', 'club_aliases')
+const aliasesDoc = useDocument<{ aliases: Record<string, string> }>(aliasesRef)
+const aliasList = computed(() => Object.entries(aliasesDoc.value?.aliases ?? {}).sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0])))
+const newAlias = reactive({ variant: '', canonical: '' })
+const aliasError = ref('')
+
+async function writeAliases(change: (a: Record<string, string>) => void) {
+  aliasError.value = ''
+  try {
+    await runTransaction(db, async tx => {
+      const snap = await tx.get(aliasesRef)
+      const aliases: Record<string, string> = { ...(snap.data()?.aliases ?? {}) }
+      change(aliases)
+      tx.set(aliasesRef, { aliases })
+    })
+    return true
+  } catch (e: any) {
+    aliasError.value = e?.message ?? String(e)
+    return false
+  }
+}
+async function addAlias() {
+  const { variant, canonical } = newAlias
+  if (!variant || !canonical) return
+  if (variant.toLowerCase() === canonical.toLowerCase()) { aliasError.value = 'The spelling and the club name are the same'; return }
+  if (await writeAliases(a => { a[variant] = canonical })) { newAlias.variant = ''; newAlias.canonical = '' }
+}
+async function removeAlias(variant: string) {
+  await writeAliases(a => { delete a[variant] })
 }
 
 // ── admins ───────────────────────────────────────────────────────────────────
