@@ -6,3 +6,4 @@ node_modules
 emulator-data
 dist
 *.log
+.firebase
