@@ -3,6 +3,7 @@ import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
 import { initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { pollAll, GalaFormat, ScrapeCounts } from "./scraper";
+import { HISTORY, buildHistories, pruneHistories, updateHistoryForGala } from "./history";
 
 initializeApp();
 const db = getFirestore();
@@ -78,6 +79,16 @@ async function scrapeGala(gala: GalaConfig) {
   console.log(
     `Polled ${Object.keys(updated.all_results).length} events → galas/${gala_id}`,
   );
+
+  // Starred swimmers' history; a failure here must not fail the scrape
+  try {
+    const title = updated.title || meta.data()?.title || gala_id;
+    const written = await updateHistoryForGala(db, gala_id, title, updated.all_results, updated.start_lists);
+    const pruned = await pruneHistories(db);
+    if (written || pruned) console.log(`Swimmer history: ${written} updated, ${pruned} pruned`);
+  } catch (e) {
+    console.error("Swimmer history update failed", e);
+  }
   return { format: updated.format, counts: updated.counts };
 }
 
@@ -163,6 +174,27 @@ export const scrapeGalaNow = onCall(
     } catch (e: any) {
       throw new HttpsError("internal", String(e?.message ?? e));
     }
+  },
+);
+
+// App: build a starred swimmer's history from every gala the first time it's opened.
+// Only for swimmers the caller follows; after that, each scrape keeps it up to date.
+export const ensureSwimmerHistory = onCall(
+  { region: "europe-west2", timeoutSeconds: 120 },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in required");
+    const key = request.data?.key;
+    if (typeof key !== "string" || !key.trim() || key.includes("/")) {
+      throw new HttpsError("invalid-argument", "key is required");
+    }
+    const swimmers: unknown = (await db.doc(`users/${uid}`).get()).get("swimmers");
+    if (!Array.isArray(swimmers) || !swimmers.includes(key)) {
+      throw new HttpsError("permission-denied", "Star this swimmer first");
+    }
+    const ref = db.collection(HISTORY).doc(key);
+    if (!(await ref.get()).exists) await buildHistories(db, [key]);
+    return { ok: true };
   },
 );
 

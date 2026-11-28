@@ -1,7 +1,16 @@
 <template>
   <div class="container profile">
-    <div v-if="loading && !data.length" class="panel muted">Loading every gala…</div>
-    <div v-else-if="error" class="panel error">Couldn't load results: {{ error }} <button class="btn-ghost" @click="reload">Retry</button></div>
+    <div v-if="!prefsLoaded" class="panel muted">Loading…</div>
+
+    <!-- history is only kept for starred swimmers -->
+    <div v-else-if="!following" class="panel">
+      <h1 class="name">{{ titleName }}</h1>
+      <p class="muted">Star this swimmer to see their times across every gala.</p>
+      <button class="follow-btn" @click="followSwimmer(nameParam)">☆ Follow</button>
+    </div>
+
+    <div v-else-if="loading" class="panel muted">{{ building ? 'Gathering results from every gala…' : 'Loading…' }}</div>
+    <div v-else-if="error" class="panel error">Couldn't load this swimmer's history: {{ error }}</div>
 
     <!-- several swimmers share this name: pick one -->
     <div v-else-if="needsChoice" class="panel">
@@ -128,11 +137,13 @@
           <div class="pace">
             <div v-for="(p, i) in st.pacing" :key="i" class="prow">
               <span>{{ p.label }}<small>{{ monthYear(p.swim.gala.date) }}</small></span>
-              <div class="psplit" :title="`first 50 ${fmtTime(p.first)}, later 50s ${p.laps > 2 ? 'average ' : ''}${fmtTime(p.laterAvg)}`">
-                <span class="a" :style="{ width: (p.first / p.swim.time! * 100) + '%' }" />
-                <span v-for="n in p.laps - 1" :key="n" class="b" :style="{ width: (p.laterAvg / p.swim.time! * 100) + '%' }" />
+              <div class="psplit" :title="p.estimated
+                ? `first 50 ${fmtTime(p.first)}, later 50s estimated at ${fmtTime(p.laterAvg)} each`
+                : p.lapTimes.map(fmtTime).join(' · ')">
+                <span v-for="(lap, n) in p.lapTimes" :key="n" :class="[n ? 'b' : 'a', { est: p.estimated && n }]"
+                  :style="{ width: (lap / p.swim.time! * 100) + '%' }" />
               </div>
-              <span class="t">{{ fmtTime(p.first) }} / {{ fmtTime(p.laterAvg) }}<sup v-if="p.laps > 2">avg</sup>
+              <span class="t">{{ fmtTime(p.first) }} / {{ fmtTime(p.laterAvg) }}<sup v-if="p.lapTimes.length > 2">{{ p.estimated ? 'est' : 'avg' }}</sup>
                 <small>{{ signed(+((p.laterAvg - p.first) / 100).toFixed(2)) }}</small></span>
             </div>
           </div>
@@ -177,8 +188,8 @@ import { useRoute, useRouter } from 'vue-router'
 import StrokeIcon from './StrokeIcon.vue'
 import ProgressionChart from './ProgressionChart.vue'
 import ImprovementChart from './ImprovementChart.vue'
-import { useGalaArchive } from '../composables/useGalaArchive'
-import { usePrefs } from '../composables/usePrefs'
+import { useSwimmerHistory } from '../composables/useSwimmerHistory'
+import { usePrefs, swimmerKey } from '../composables/usePrefs'
 import {
   MIN_RATE_DAYS, STROKES, STROKE_LABEL, bestOf, buildHistory, findCandidates, fmtTime, gaps, improvementCurve, isNewBest, monthYear,
   pacing, trendOf, untrackedSeed, validSwims, type EventHistory, type Stroke, type TrendKind,
@@ -186,14 +197,16 @@ import {
 
 const route = useRoute()
 const router = useRouter()
-const { data, clubs, loading, error, reload } = useGalaArchive()
-const { signedIn, isFollowing, toggleFollow } = usePrefs()
+const { signedIn, isFollowing, toggleFollow, followSwimmer, loaded: prefsLoaded } = usePrefs()
+const nameParamRaw = computed(() => decodeURIComponent(route.params.name as string))
+const following = computed(() => isFollowing(nameParamRaw.value))
+const { data, clubs, loading, building, error } = useSwimmerHistory(computed(() => (following.value ? swimmerKey(nameParamRaw.value) : null)))
 
 const COLORS = ['#00d9ff', '#a99bff', '#ff9f5a', '#5cd06a']
 const TREND_ARROW: Record<TrendKind, string> = { up: '↗', down: '↘', flat: '→' }
 const TREND_LABEL: Record<TrendKind, string> = { up: 'Speeding up', down: 'Slowing', flat: 'Roughly linear' }
 
-const nameParam = computed(() => decodeURIComponent(route.params.name as string))
+const nameParam = nameParamRaw
 const titleName = computed(() => nameParam.value.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (_, p, c) => p + c.toUpperCase()))
 const candidates = computed(() => findCandidates(data.value, nameParam.value, clubs.value))
 const clubQuery = computed(() => (route.query.club as string | undefined) || undefined)
@@ -305,6 +318,8 @@ const notes = computed(() => {
   n.push('Improvement is % faster than the first swim we hold in that event. Dashed lines show a steady rate fitted to the swims.')
   n.push('Seeds are entry times from the start list, not confirmed personal bests.')
   for (const w of h.ageWarnings) n.push(`${w}: these may be two different swimmers with the same name.`)
+  if (h.swimmerIds.length > 1) n.push(`Results include ${h.swimmerIds.length} different registration numbers: these may be different swimmers with the same name.`)
+  if (strokes.value.some(s => s.pacing.some(p => p.estimated))) n.push('Lap times marked “est” are estimated from the first 50 split; galas that publish every split show real laps.')
   return n
 })
 </script>
@@ -396,6 +411,7 @@ tr:last-child td { border-bottom: 0; }
 .psplit .a { background: #00d9ff; }
 .psplit .b { background: rgba(0, 217, 255, 0.4); }
 .psplit .b + .b { border-left: 2px solid #1c2138; }
+.psplit .b.est { background: repeating-linear-gradient(135deg, rgba(0, 217, 255, 0.4) 0 4px, rgba(0, 217, 255, 0.18) 4px 8px); }
 
 .galas { display: grid; gap: 10px; }
 .gala { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px 14px;

@@ -87,6 +87,10 @@ export interface Swim {
   seed: number | null
   place: number | null
   split50: number | null
+  /** cumulative hundredths at every 50 incl. the finish (LENEX galas only) */
+  splits: number[] | null
+  /** registration number (LENEX galas only) */
+  swimmerId: string | null
   age: number | null
   club: string
 }
@@ -113,6 +117,8 @@ export interface SwimmerHistory {
   galas: GalaInfo[]
   /** Ages that don't line up between galas: probably two different swimmers merged. */
   ageWarnings: string[]
+  /** Distinct registration numbers seen; more than one means two swimmers share the name. */
+  swimmerIds: string[]
 }
 
 const isRelayName = (n: string) => /^[A-Z0-9]+_[A-Z0-9]+_[MFX]$/.test(n)
@@ -170,6 +176,8 @@ export function buildHistory(data: GalaData[], name: string, clubs: ClubResolver
         time, dq, seed: seeds.get(eventId) ?? null,
         place: places.length ? Math.min(...places) : null,
         split50: parseTime(r.split_50),
+        splits: r.splits?.length && r.splits.every(t => parseTime(t) !== null) ? r.splits.map(t => parseTime(t)!) : null,
+        swimmerId: r.swimmer_id || null,
         age: parseInt(r.age) || null,
         club: r.club,
       })
@@ -208,6 +216,7 @@ export function buildHistory(data: GalaData[], name: string, clubs: ClubResolver
     displayName, club: clubs.display(club), clubKey: clubKey ?? clubs.key(club),
     age: agesByGala.at(-1)?.age ?? null,
     clubSpellings: [...spellings].sort(), events: ordered, galas, ageWarnings,
+    swimmerIds: [...new Set(swims.map(s => s.swimmerId).filter((x): x is string => !!x))],
   }
 }
 
@@ -306,10 +315,25 @@ export function spacedTicks<T extends { x: number; label: string }>(ticks: T[], 
   return out
 }
 
-/** Pacing from the only split we store: first 50 vs the average of the later 50s. */
-export function pacing(s: Swim): { first: number; laterAvg: number; laps: number } | null {
-  if (s.dq || s.time === null || s.split50 === null || s.distance < 100) return null
-  const laps = s.distance / 50
-  if (s.split50 >= s.time) return null
-  return { first: s.split50, laterAvg: Math.round((s.time - s.split50) / (laps - 1)), laps }
+export interface Pacing {
+  first: number
+  laterAvg: number
+  /** Time for each 50, first included. Real when `estimated` is false; otherwise later 50s are the average. */
+  lapTimes: number[]
+  estimated: boolean
+}
+
+/** First 50 vs the later 50s. Uses every split when we have them (LENEX), else only the first 50. */
+export function pacing(s: Swim): Pacing | null {
+  if (s.dq || s.time === null || s.distance < 100 || s.distance % 50) return null
+  const n = s.distance / 50
+  const cum = s.splits
+  if (cum && cum.length === n && cum.every((t, i) => i === 0 || t > cum[i - 1])) {
+    const lapTimes = cum.map((t, i) => t - (i ? cum[i - 1] : 0))
+    const rest = lapTimes.slice(1)
+    return { first: lapTimes[0], laterAvg: Math.round(rest.reduce((a, b) => a + b, 0) / rest.length), lapTimes, estimated: false }
+  }
+  if (s.split50 === null || s.split50 >= s.time) return null
+  const laterAvg = Math.round((s.time - s.split50) / (n - 1))
+  return { first: s.split50, laterAvg, lapTimes: [s.split50, ...Array(n - 1).fill(laterAvg)], estimated: n > 2 }
 }

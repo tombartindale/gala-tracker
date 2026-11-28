@@ -35,6 +35,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.lenexParser = void 0;
 exports.formatLenexTime = formatLenexTime;
+exports.lapSplits = lapSplits;
 // SPORTSYSTEMS "swim-results.js" site: a JS app reading LENEX XML files.
 //   XML/Schedule.xml  — meet, sessions and events (with status once seeded/swum)
 //   XML/E{number}.xml — one event: heats, entries (start list) and results/rankings
@@ -106,6 +107,36 @@ function statusTime(status) {
         default: return null;
     }
 }
+const isTime = (t) => /^(\d+:)*\d+\.\d+$/.test(t);
+const optional = (k, v) => (v && v.trim() ? { [k]: v.trim() } : {});
+/**
+ * Cumulative time at every 50m, e.g. 200m → ["40.84", "1:26.04", "2:12.10", "2:58.19"].
+ * LENEX splits are cumulative and include the finish. Only returned when every 50 is present.
+ */
+function lapSplits($, r, distance) {
+    if (distance < 100 || distance % 50)
+        return null;
+    const at = new Map();
+    $(r).find('SPLITS > SPLIT').each((_, s) => {
+        // missing splits come through as "NT": only real times count
+        const t = formatLenexTime($(s).attr('swimtime'));
+        if (isTime(t))
+            at.set(parseInt($(s).attr('distance') || '0'), t);
+    });
+    if (!at.has(distance)) {
+        const fin = formatLenexTime($(r).attr('swimtime'));
+        if (isTime(fin))
+            at.set(distance, fin);
+    }
+    const out = [];
+    for (let d = 50; d <= distance; d += 50) {
+        const t = at.get(d);
+        if (!t)
+            return null;
+        out.push(t);
+    }
+    return out;
+}
 async function parseEvent(baseUrl, eventId, eventName) {
     const $ = await fetchXml(baseUrl + eventPath(eventId));
     const results = [];
@@ -129,11 +160,16 @@ async function parseEvent(baseUrl, eventId, eventName) {
             ranking.get(id).push({ place: place === '-1' || place === '0' ? '' : place, ageGroup: label });
         });
     }
+    const distance = parseInt(event.find('SWIMSTYLE').first().attr('distance') || '0');
     $('CLUB').each((_, club) => {
         const clubName = $(club).attr('name') || $(club).attr('shortname') || $(club).attr('code') || '';
+        const clubCode = $(club).attr('code') || '';
         $(club).find('ATHLETES > ATHLETE').each((_, a) => {
             const name = athleteName($, a);
             const age = $(a).attr('age') || '';
+            // `license` is the swimmer's registration number, stable across meets (`athleteid` is per meet).
+            // Optional fields are only set when present: Firestore rejects undefined values.
+            const ids = { ...optional('swimmer_id', $(a).attr('license')), ...optional('club_code', clubCode) };
             $(a).find(`ENTRIES > ENTRY[eventid="${eventId}"]`).each((_, e) => {
                 const heatId = $(e).attr('heatid');
                 const lane = $(e).attr('lane');
@@ -142,7 +178,7 @@ async function parseEvent(baseUrl, eventId, eventName) {
                 startList.push({
                     event_id: eventId, event_name: eventName,
                     heat: heatNumbers.get(heatId) || '', lane, name, age, club: clubName,
-                    seed_time: formatLenexTime($(e).attr('entrytime')) || 'NT', timestamp,
+                    seed_time: formatLenexTime($(e).attr('entrytime')) || 'NT', timestamp, ...ids,
                 });
             });
             $(a).find(`RESULTS > RESULT[eventid="${eventId}"]`).each((_, r) => {
@@ -151,9 +187,11 @@ async function parseEvent(baseUrl, eventId, eventName) {
                 if (!time)
                     return;
                 const split50 = $(r).find('SPLITS > SPLIT[distance="50"]').attr('swimtime');
+                const splits = statusTime(status) ? null : lapSplits($, r, distance);
                 const base = {
                     event_id: eventId, event_name: eventName, name, age, club: clubName, time,
                     wa_points: $(r).attr('points') || '', split_50: formatLenexTime(split50), timestamp,
+                    ...ids, ...(splits ? { splits } : {}),
                 };
                 let ranks = ranking.get($(r).attr('resultid') || '');
                 if (!ranks?.length) {

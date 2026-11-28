@@ -2,11 +2,19 @@ export interface SwimResult {
   event_id: string; event_name: string; age_group: string; place: string
   name: string; age: string; club: string; time: string; wa_points: string
   split_50: string; timestamp: string
+  /** Swimmer's registration number (LENEX `license`), stable across meets. LENEX only. */
+  swimmer_id?: string
+  /** Club code, e.g. "SUNE". LENEX only. */
+  club_code?: string
+  /** Cumulative time at every 50m including the finish, when every split is known. LENEX only. */
+  splits?: string[]
 }
 
 export interface StartListEntry {
   event_id: string; event_name: string; heat: string; lane: string
   name: string; age: string; club: string; seed_time: string; timestamp: string
+  swimmer_id?: string
+  club_code?: string
 }
 
 export interface Session {

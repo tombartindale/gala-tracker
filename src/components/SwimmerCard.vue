@@ -9,7 +9,7 @@
             :title="following ? 'Unfollow' : 'Follow this swimmer'" @click="$emit('toggleFollow')">
             {{ following ? '★ Following' : '☆ Follow' }}
           </button>
-          <router-link v-if="canFollow" class="history-link" :to="{ name: 'profile', params: { name: data.displayName } }"
+          <router-link v-if="canFollow && following" class="history-link" :to="{ name: 'profile', params: { name: data.displayName } }"
             title="Times across every gala">History</router-link>
         </h2>
         <p class="swimmer-club">

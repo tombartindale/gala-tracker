@@ -1,11 +1,12 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.pollSwimResultsHttp = exports.scrapeGalaNow = exports.pollSwimResults = void 0;
+exports.pollSwimResultsHttp = exports.ensureSwimmerHistory = exports.scrapeGalaNow = exports.pollSwimResults = void 0;
 const scheduler_1 = require("firebase-functions/v2/scheduler");
 const https_1 = require("firebase-functions/v2/https");
 const app_1 = require("firebase-admin/app");
 const firestore_1 = require("firebase-admin/firestore");
 const scraper_1 = require("./scraper");
+const history_1 = require("./history");
 (0, app_1.initializeApp)();
 const db = (0, firestore_1.getFirestore)();
 // Returns today's date as dd/mm/yyyy in Europe/London time
@@ -54,6 +55,17 @@ async function scrapeGala(gala) {
     }
     await batch.commit();
     console.log(`Polled ${Object.keys(updated.all_results).length} events → galas/${gala_id}`);
+    // Starred swimmers' history; a failure here must not fail the scrape
+    try {
+        const title = updated.title || meta.data()?.title || gala_id;
+        const written = await (0, history_1.updateHistoryForGala)(db, gala_id, title, updated.all_results, updated.start_lists);
+        const pruned = await (0, history_1.pruneHistories)(db);
+        if (written || pruned)
+            console.log(`Swimmer history: ${written} updated, ${pruned} pruned`);
+    }
+    catch (e) {
+        console.error("Swimmer history update failed", e);
+    }
     return { format: updated.format, counts: updated.counts };
 }
 /** Scrape one gala and record the outcome in scrape_status/{gala_id}. */
@@ -129,6 +141,25 @@ exports.scrapeGalaNow = (0, https_1.onCall)({ region: "europe-west2", timeoutSec
     catch (e) {
         throw new https_1.HttpsError("internal", String(e?.message ?? e));
     }
+});
+// App: build a starred swimmer's history from every gala the first time it's opened.
+// Only for swimmers the caller follows; after that, each scrape keeps it up to date.
+exports.ensureSwimmerHistory = (0, https_1.onCall)({ region: "europe-west2", timeoutSeconds: 120 }, async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid)
+        throw new https_1.HttpsError("unauthenticated", "Sign in required");
+    const key = request.data?.key;
+    if (typeof key !== "string" || !key.trim() || key.includes("/")) {
+        throw new https_1.HttpsError("invalid-argument", "key is required");
+    }
+    const swimmers = (await db.doc(`users/${uid}`).get()).get("swimmers");
+    if (!Array.isArray(swimmers) || !swimmers.includes(key)) {
+        throw new https_1.HttpsError("permission-denied", "Star this swimmer first");
+    }
+    const ref = db.collection(history_1.HISTORY).doc(key);
+    if (!(await ref.get()).exists)
+        await (0, history_1.buildHistories)(db, [key]);
+    return { ok: true };
 });
 // Dev: callable via HTTP so the emulator can trigger it without Pub/Sub
 exports.pollSwimResultsHttp = (0, https_1.onRequest)(async (_req, res) => {

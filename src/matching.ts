@@ -50,13 +50,26 @@ export interface ClubResolver {
 /**
  * Build a resolver from every club spelling seen. Order of precedence:
  * 1. admin aliases (config/club_aliases: variant → canonical name)
- * 2. same base name after stripping suffixes/punctuation
- * 3. abbreviations of exactly one longer name: "northall'ton", "south tyne", "co sund'land", "derwent and gate"
+ * 2. club codes (LENEX galas): every name seen with the same code is one club
+ * 3. same base name after stripping suffixes/punctuation
+ * 4. abbreviations of exactly one longer name: "northall'ton", "south tyne", "co sund'land", "derwent and gate"
  */
-export function makeClubResolver(names: Iterable<string>, aliases: ClubAliases = {}): ClubResolver {
+export function makeClubResolver(
+  names: Iterable<string>, aliases: ClubAliases = {},
+  /** [club code, club name] pairs from LENEX galas */
+  codes: Iterable<[string, string]> = [],
+): ClubResolver {
   const aliasByBase = new Map<string, string>()
   for (const [variant, canonical] of Object.entries(aliases)) {
     if (variant.trim() && canonical.trim()) aliasByBase.set(clubBase(variant), canonical.trim())
+  }
+  // names sharing a code become aliases of the fullest name with that code, unless an admin alias says otherwise
+  const byCode = new Map<string, Set<string>>()
+  for (const [code, name] of codes) if (code && name?.trim()) (byCode.get(code) ?? byCode.set(code, new Set()).get(code)!).add(name.trim())
+  for (const group of byCode.values()) {
+    if (group.size < 2) continue
+    const canonical = [...group].sort((a, b) => b.length - a.length)[0]
+    for (const n of group) if (n !== canonical && !aliasByBase.has(clubBase(n))) aliasByBase.set(clubBase(n), canonical)
   }
   const viaAlias = (raw: string) => aliasByBase.get(clubBase(raw)) ?? raw
 
