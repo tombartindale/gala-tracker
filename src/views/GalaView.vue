@@ -1,9 +1,9 @@
 <template>
   <div class="container">
-    <header>
-      <p class="app-label">Swim Results Tracker</p>
+    <header :class="{ compact }">
+      <p v-if="!compact" class="app-label">Swim Results Tracker</p>
       <h1>{{ gala?.title || 'Loading...' }}</h1>
-      <nav v-if="allGalas.length > 1" class="gala-nav">
+      <nav v-if="allGalas.length > 1 && (!compact || searchOpen)" class="gala-nav">
         <router-link v-for="g in allGalas" :key="g.gala_id"
           :to="g.isToday ? '/' : { name: 'gala', params: { galaId: g.gala_id } }"
           :class="['gala-nav-item', { active: galaId === g.gala_id }]"><span class="gala-nav-name">{{ g.name
@@ -15,18 +15,18 @@
       Viewing past results &mdash; <router-link to="/">Back to today</router-link>
     </div>
 
-    <div v-if="showBanner" class="info-banner">
+    <div v-if="showBanner && !compact" class="info-banner">
       <div class="info-banner-content">
         <div class="info-banner-text">
           <strong>Results are sourced directly from the official timing pages for this gala.</strong>
           Search for a swimmer's name or select a club from the dropdown to get started.
         </div>
-        <button class="info-banner-close" @click="showBanner = false" aria-label="Dismiss">✕</button>
+        <button class="info-banner-close" @click="dismissBanner" aria-label="Dismiss">✕</button>
       </div>
     </div>
 
-    <div class="search-box">
-      <div class="search-row">
+    <div :class="['search-box', { 'search-box--compact': compact }]">
+      <div v-if="!compact || searchOpen" class="search-row">
         <div class="search-input-wrapper">
           <div class="search-input-container">
             <input v-model="searchQuery" type="text" placeholder="Enter swimmer name (e.g., BOUGH, Smith)..."
@@ -46,6 +46,7 @@
         <button class="btn btn-primary" @click="doSearch">Search</button>
       </div>
 
+      <div class="filter-bar">
       <div class="filter-tags">
         <span v-if="activeNameFilter" class="filter-tag">
           Name: {{ activeNameFilter }}
@@ -57,7 +58,7 @@
         </span>
         <span v-if="myMode" class="filter-tag filter-tag--mine">
           ★ My swimmers<template v-if="summaryClub"> · {{ summaryClub }}</template>
-          <span class="remove" title="Show everyone" @click="showAll = true">✕</span>
+          <span class="remove" title="Show everyone" @click="showEveryone">✕</span>
         </span>
         <button v-else-if="signedIn && hasPrefs" class="filter-tag filter-tag--link" @click="showMySwimmers">
           ★ Show my swimmers
@@ -66,9 +67,10 @@
           ★ Follow your club or swimmers
         </router-link>
       </div>
-
-      <div v-if="gala?.last_updated" class="status-bar">
-        <span>Last updated: {{ new Date(gala.last_updated).toLocaleTimeString() }}</span>
+      <span v-if="gala?.last_updated" class="updated-at">Updated {{ new Date(gala.last_updated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }}</span>
+      <button v-if="compact" class="search-toggle" :aria-expanded="searchOpen" @click="searchOpen = !searchOpen">
+        {{ searchOpen ? '✕ Close' : '🔍 Search' }}
+      </button>
       </div>
     </div>
 
@@ -90,7 +92,7 @@
       <div v-else-if="myMode && !searchMatches.length && !followedMatches.length" class="no-results">
         <div class="no-results-icon">★</div>
         <p>None of your club or followed swimmers are in this gala yet</p>
-        <p><a href="#" @click.prevent="showAll = true">Browse everyone</a> · <router-link to="/me">Edit my swimmers</router-link></p>
+        <p><a href="#" @click.prevent="showEveryone">Browse everyone</a> · <router-link to="/me">Edit my swimmers</router-link></p>
       </div>
 
       <div v-else-if="!myMode && searchMatches.length === 0" class="no-results">
@@ -99,8 +101,17 @@
       </div>
 
       <template v-else>
-        <div v-if="summaryClub && searchMatches.length > 1" class="club-summary">
-          <h3>
+        <template v-if="myMode">
+          <SwimmerCard v-for="{ name, data } in displayMatches" :key="name" :data="data" :heat-schedule="heatSchedule"
+            :age-group-counts="ageGroupCounts" :can-follow="signedIn && !data.isRelay" :following="isFollowing(name)"
+            @filter-club="filterByClub" @toggle-follow="toggleFollow(name)" />
+        </template>
+
+        <details v-if="summaryClub && searchMatches.length > 1" class="club-summary-wrap"
+          :open="!myMode || !followedMatches.length || clubOpen" @toggle="onClubToggle">
+          <summary v-if="myMode" class="club-summary-toggle">🏊 {{ summaryClub }} — {{ searchMatches.length }} swimmers</summary>
+        <div class="club-summary">
+          <h3 v-if="!myMode || !followedMatches.length">
             🏊 {{ summaryClub }} — {{ searchMatches.length }} Swimmers
             <button v-if="signedIn && !sameClub(prefs.club, summaryClub)" class="set-club-btn"
               @click="setClub(summaryClub)">☆ Make this my club</button>
@@ -165,10 +176,13 @@
             </div>
           </div>
         </div>
+        </details>
 
-        <SwimmerCard v-for="{ name, data } in displayMatches" :key="name" :data="data" :heat-schedule="heatSchedule"
-          :age-group-counts="ageGroupCounts" :can-follow="signedIn && !data.isRelay" :following="isFollowing(name)"
-          @filter-club="filterByClub" @toggle-follow="toggleFollow(name)" />
+        <template v-if="!myMode">
+          <SwimmerCard v-for="{ name, data } in displayMatches" :key="name" :data="data" :heat-schedule="heatSchedule"
+            :age-group-counts="ageGroupCounts" :can-follow="signedIn && !data.isRelay" :following="isFollowing(name)"
+            @filter-club="filterByClub" @toggle-follow="toggleFollow(name)" />
+        </template>
 
         <p v-if="activeClubFilter && searchMatches.length > 10" style="text-align:center;color:#888;">
           Showing 10 of {{ searchMatches.length }} swimmers. Search by name to see specific swimmers.
@@ -189,7 +203,7 @@ import { doc, collection } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useRoute, useRouter } from 'vue-router'
 import SwimmerCard from '../components/SwimmerCard.vue'
-import { usePrefs } from '../composables/usePrefs'
+import { usePrefs, showAllSwimmers as showAll } from '../composables/usePrefs'
 import { makeClubResolver, type ClubAliases } from '../matching'
 import type { SwimmerData, HeatScheduleItem, SwimResult, StartListEntry } from '../types'
 
@@ -315,13 +329,15 @@ const ageGroupCounts = computed(() => {
 const allSwimmers = computed<Map<string, SwimmerData>>(() => {
   // Collect every club name that appears anywhere in the data
   const allClubNames = new Set<string>()
-  for (const results of Object.values(allResults.value))
-    for (const r of results) if (r.club) allClubNames.add(r.club)
-  for (const entries of Object.values(allStartLists.value))
-    for (const e of entries) if (e.club) allClubNames.add(e.club)
+  const clubCodes: [string, string][] = [] // LENEX galas carry a club code alongside the name
+  for (const rows of [...Object.values(allResults.value), ...Object.values(allStartLists.value)])
+    for (const r of rows) {
+      if (r.club) allClubNames.add(r.club)
+      if (r.club && r.club_code) clubCodes.push([r.club_code, r.club])
+    }
 
   // Every spelling of a club ("Darlington", "Darlington SC", "Northall'ton") → its fullest spelling
-  const resolver = makeClubResolver(allClubNames, clubAliases.value?.aliases ?? {})
+  const resolver = makeClubResolver(allClubNames, clubAliases.value?.aliases ?? {}, clubCodes)
   const normalizeClub = (club: string) => (club ? resolver.display(club) : club)
 
   const swimmers = new Map<string, SwimmerData>()
@@ -523,13 +539,22 @@ groups.push({ sessionStart, eventIds: ids })
 
 // ── Search / filter ───────────────────────────────────────────────────────────
 
-const showBanner = ref(true)
+// Info banner: dismissal remembered per browser
+const BANNER_KEY = 'gala-tracker:banner-dismissed'
+const showBanner = ref((() => { try { return localStorage.getItem(BANNER_KEY) !== '1' } catch { return true } })())
+function dismissBanner() {
+  showBanner.value = false
+  try { localStorage.setItem(BANNER_KEY, '1') } catch { /* storage unavailable */ }
+}
+// Search/gala controls collapse once something is being viewed
+const searchOpen = ref(false)
+// Club summary under the followed swimmers in My swimmers mode (collapsed by default)
+const clubOpen = ref(false)
+function onClubToggle(e: Event) { if (myMode.value) clubOpen.value = (e.target as HTMLDetailsElement).open }
 const searchQuery = ref('')
 const clubFilter = ref('')
 
 const { prefs, signedIn, hasPrefs, isFollowing, toggleFollow, setClub } = usePrefs()
-// Session-only: the user dismissed their "My swimmers" view to browse everyone
-const showAll = ref(false)
 const suggestions = ref<{ name: string; displayName: string; club: string }[]>([])
 
 const activeNameFilter = computed(() =>
@@ -544,6 +569,12 @@ const activeClubFilter = computed(() => {
 const myMode = computed(() =>
   signedIn.value && hasPrefs.value && !showAll.value && !activeNameFilter.value && !activeClubFilter.value
 )
+
+// Viewing something specific → shrink the header and tuck the search controls away
+const compact = computed(() => !!activeNameFilter.value || !!activeClubFilter.value || myMode.value)
+watch(() => route.fullPath, () => { searchOpen.value = false })
+watch(showAll, () => { searchOpen.value = false })
+function showEveryone() { showAll.value = true }
 
 // Club names differ between results sites ("Tynemouth" vs "Tynemouth ASC") — match loosely
 function sameClub(a: string, b: string) {
@@ -1372,4 +1403,23 @@ select option {
 .filter-tag--link { background: transparent; border: 1px dashed rgba(255, 193, 7, 0.5); color: #ffc107; cursor: pointer; font: inherit; text-decoration: none; }
 .set-club-btn { margin-left: 10px; background: transparent; border: 1px solid rgba(255, 193, 7, 0.5); color: #ffc107; border-radius: 6px; padding: 2px 8px; font-size: 0.8rem; cursor: pointer; vertical-align: middle; }
 .my-club-label { margin-left: 10px; color: #ffc107; font-size: 0.8rem; vertical-align: middle; }
+
+/* Compact layout when viewing a swimmer / club / My swimmers */
+header.compact { margin-bottom: 12px; }
+header.compact h1 { font-size: 1.35rem; margin-bottom: 6px; }
+header.compact .gala-nav { margin-top: 8px; }
+.search-box--compact { padding: 10px 14px; margin-bottom: 12px; }
+.search-box--compact .search-row { margin-bottom: 10px; }
+.search-box--compact input[type=text] { padding: 10px 14px; font-size: 1rem; }
+.filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.filter-bar .filter-tags { flex: 1; min-height: 0; }
+.updated-at { color: #666; font-size: 0.8rem; white-space: nowrap; }
+.search-toggle { background: rgba(0, 217, 255, 0.12); color: #00d9ff; border: 1px solid rgba(0, 217, 255, 0.35); border-radius: 8px; padding: 6px 12px; font-size: 0.85rem; cursor: pointer; white-space: nowrap; }
+.search-toggle:hover { background: rgba(0, 217, 255, 0.2); }
+.search-box:not(.search-box--compact) .filter-bar { margin-top: 4px; }
+.club-summary-wrap > summary { list-style: none; }
+.club-summary-wrap > summary::-webkit-details-marker { display: none; }
+.club-summary-toggle { cursor: pointer; background: rgba(255, 255, 255, 0.05); border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; color: #00d9ff; font-weight: 600; }
+.club-summary-toggle::before { content: '▸ '; }
+.club-summary-wrap[open] > .club-summary-toggle::before { content: '▾ '; }
 </style>

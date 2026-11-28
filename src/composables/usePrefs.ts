@@ -8,6 +8,8 @@ export interface UserPrefs { club: string; swimmers: string[] }
 // Module-level singleton: one listener on users/{uid} for the whole app
 const prefs = ref<UserPrefs>({ club: '', swimmers: [] })
 const loaded = ref(false)
+/** Session-only: the user dismissed the "My swimmers" view to browse everyone. Shared so the top bar can reset it. */
+export const showAllSwimmers = ref(false)
 let stop: Unsubscribe | null = null
 let started = false
 

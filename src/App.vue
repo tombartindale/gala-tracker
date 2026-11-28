@@ -6,7 +6,8 @@
       <button v-if="!user" class="topbar-btn" @click="onSignIn">Sign in</button>
       <template v-else>
         <router-link v-if="isAdmin" to="/admin" class="topbar-link">Admin</router-link>
-        <router-link to="/me" class="topbar-link">My swimmers</router-link>
+        <a href="/" class="topbar-link" @click.prevent="openMySwimmers">★ My swimmers</a>
+        <router-link to="/me" class="topbar-link">Settings</router-link>
         <span class="topbar-user" :title="user.email ?? ''">
           <img v-if="user.photoURL" :src="user.photoURL" alt="" referrerpolicy="no-referrer" class="topbar-avatar" />
           <span class="topbar-name">{{ user.displayName || user.email }}</span>
@@ -21,12 +22,23 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from './composables/useAuth'
+import { usePrefs, showAllSwimmers } from './composables/usePrefs'
 
 const route = useRoute()
 const { user, authReady, isAdmin, signIn, signOut } = useAuth()
 const signInError = ref('')
+const router = useRouter()
+const { hasPrefs } = usePrefs()
+
+// Live results filtered to the user's swimmers; first-time users go to settings to pick some
+function openMySwimmers() {
+  if (!hasPrefs.value) { router.push({ name: 'me' }); return }
+  showAllSwimmers.value = false
+  const g = route.params.galaId as string | undefined
+  router.push(g && route.name?.toString().startsWith('gala') ? { name: 'gala', params: { galaId: g } } : { name: 'home' })
+}
 
 async function onSignIn() {
   signInError.value = ''
