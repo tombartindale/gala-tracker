@@ -18,6 +18,11 @@ await db.doc("config/scraper").set({
       base_url: "https://newcastleswimteam.co.uk/live-results/shrimp-may-2026/",
       race_dates: ["17/05/2026"],
     },
+    {
+      gala_id: "dage-christmas-cracker-2026",
+      base_url: "https://stswim79.co.uk/liveresults/dage/",
+      race_dates: ["28/11/2026", "29/11/2026"],
+    },
   ],
 });
 

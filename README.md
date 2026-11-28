@@ -60,6 +60,8 @@ VITE_FIREBASE_APP_ID=...
 npm run emulate
 ```
 
+To point the app at the emulators (Firestore, Auth, Functions), add `VITE_USE_EMULATORS=true` to `.env.local` and run `npm run dev`.
+
 This builds the functions, then starts the emulators with data import/export from `./emulator-data`.
 
 | Service | URL |
@@ -67,6 +69,7 @@ This builds the functions, then starts the emulators with data import/export fro
 | App (viewer) | http://localhost:5002 |
 | Emulator UI | http://localhost:4000 |
 | Firestore | http://localhost:8080 |
+| Auth | http://localhost:9099 |
 | Functions | http://localhost:5001 |
 
 ### 4. Seed galas into Firestore
@@ -84,6 +87,18 @@ The seed script writes a single document to `config/scraper` with a `galas` arra
 | `gala_id` | string | Unique slug, e.g. `tasc-2026-06-14` |
 | `base_url` | string | URL of the SPORTSYSTEMS results page |
 | `race_dates` | string[] | Dates in `dd/mm/yyyy` format — used to auto-select today's gala |
+| `format` | string | _(optional)_ `htm` or `lenex` — skips auto-detection (see below) |
+| `skip_warmup` | boolean | _(optional)_ No warmup before the first race (heat ETAs start at session time) |
+| `warmup_mins` | number | _(optional)_ Warmup minutes before racing starts (default: 90) |
+
+### Supported results-site formats
+
+Parsers live in `functions/src/parsers/` and all produce the same normalised data:
+
+- **`htm`** — classic SPORTSYSTEMS HTML (`before.htm`, `R###.HTM`, `S###.HTM`)
+- **`lenex`** — newer SPORTSYSTEMS `swim-results.js` app backed by LENEX XML (`XML/Schedule.xml`, `XML/E###.xml`)
+
+The format is auto-detected from the gala's index page; set `format` to override.
 
 Example `scripts/seed.js`:
 
@@ -127,9 +142,30 @@ The Vue app at http://localhost:5002 will update in real time as data arrives.
 
 ---
 
+## Admin Panel
+
+`/admin` lets whitelisted admins add, edit and remove galas, set warmup times, trigger a scrape immediately, see scraper health, and manage the admin list. Sign in with Google from the top bar.
+
+**Scraper status** — every scrape (scheduled or "Scrape now") writes `scrape_status/{galaId}`. The admin page shows:
+**Live** (race day, recent successful scrape), **Stale** (race day but no success for 12+ min — the scheduled function probably isn't running), **Error** (last attempt failed, with the message), **Idle** (not a race day), **Never scraped**.
+
+**Bootstrap the first admin** (once per environment):
+
+```bash
+gcloud auth application-default login           # production credentials
+node scripts/add-admin.js you@example.com
+node scripts/add-admin.js --emulator you@example.com   # local emulator
+```
+
+Also enable **Google** under Firebase console → Authentication → Sign-in method, and check your hosting domain is listed under Authorized domains.
+
+## User Accounts (optional)
+
+Anyone can sign in with Google to follow swimmers (☆ Follow on a swimmer card) and set a home club (☆ Make this my club, or `/me`). With saved preferences, the home page opens on a **My swimmers** view: the club summary plus cards for followed swimmers. ✕ on the filter tag shows everyone. Stored in `users/{uid}`, readable only by that user.
+
 ## Adding a New Gala (Production)
 
-Update `config/scraper` in the Firebase console (no redeploy needed):
+Use the admin panel, or update `config/scraper` in the Firebase console (no redeploy needed):
 
 1. Add a new entry to the `galas` array with a unique `gala_id`, the `base_url`, and the `race_dates`
 2. Old gala data stays archived under `galas/{old-id}` — the nav bar will show all galas that have been scraped
@@ -169,7 +205,14 @@ Firebase console → Functions → `pollSwimResults` should show a schedule trig
 
 ```
 config/
-  scraper    ← { galas: [{ gala_id, base_url, race_dates[] }] }
+  scraper    ← { galas: [{ gala_id, base_url, race_dates[], format?, skip_warmup?, warmup_mins? }] }
+  admins     ← { emails: string[] }   (admin-only)
+
+scrape_status/
+  {galaId}   ← { ok, error, last_attempt, last_success, format, trigger, duration_ms, counts }  (admin read, function write)
+
+users/
+  {uid}      ← { club, swimmers: string[] /* upper-cased names */ }  (owner only)
 
 galas/
   {galaId}/  ← { last_updated, title, events, sessions }
@@ -196,4 +239,4 @@ galas/
 | `last_updated` | string | ISO timestamp of last successful scrape |
 | `events` | map | `{ eventId: eventName }` |
 | `sessions` | array | Session schedule with date, start time, and event list |
-| `warmup_mins` | number | _(optional)_ Warmup duration in minutes before racing starts (default: 90) |
+| `warmup_mins` | number | _(deprecated — set on the `config/scraper` gala entry instead; this doc is overwritten on every scrape)_ |

@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.pollSwimResultsHttp = exports.pollSwimResults = void 0;
+exports.pollSwimResultsHttp = exports.scrapeGalaNow = exports.pollSwimResults = void 0;
 const scheduler_1 = require("firebase-functions/v2/scheduler");
 const https_1 = require("firebase-functions/v2/https");
 const app_1 = require("firebase-admin/app");
@@ -12,7 +12,14 @@ const db = (0, firestore_1.getFirestore)();
 function todayLondon() {
     return new Date().toLocaleDateString("en-GB", { timeZone: "Europe/London" });
 }
-async function pollGala(gala_id, base_url) {
+async function loadGalas() {
+    const configSnap = await db.doc("config/scraper").get();
+    if (!configSnap.exists)
+        throw new Error("No config/scraper document found");
+    return (configSnap.data()?.galas ?? []);
+}
+async function scrapeGala(gala) {
+    const { gala_id, base_url, format } = gala;
     const [meta, results, startLists] = await Promise.all([
         db.doc(`galas/${gala_id}`).get(),
         db.collection(`galas/${gala_id}/results`).get(),
@@ -29,7 +36,7 @@ async function pollGala(gala_id, base_url) {
     const current = meta.exists
         ? { ...meta.data(), all_results, start_lists }
         : {};
-    const updated = await (0, scraper_1.pollAll)(current, base_url);
+    const updated = await (0, scraper_1.pollAll)(current, base_url, format);
     const batch = db.batch();
     batch.set(db.doc(`galas/${gala_id}`), {
         last_updated: updated.last_updated,
@@ -47,33 +54,81 @@ async function pollGala(gala_id, base_url) {
     }
     await batch.commit();
     console.log(`Polled ${Object.keys(updated.all_results).length} events → galas/${gala_id}`);
-    return Object.keys(updated.all_results).length;
+    return { format: updated.format, counts: updated.counts };
+}
+/** Scrape one gala and record the outcome in scrape_status/{gala_id}. */
+async function pollGala(gala, trigger) {
+    const statusRef = db.doc(`scrape_status/${gala.gala_id}`);
+    const started = Date.now();
+    const last_attempt = new Date(started).toISOString();
+    try {
+        const { format, counts } = await scrapeGala(gala);
+        await statusRef.set({
+            last_attempt, last_success: last_attempt, ok: true, error: null,
+            format, counts, trigger, duration_ms: Date.now() - started,
+        });
+        return counts;
+    }
+    catch (e) {
+        // merge: keep last_success / counts from the last good run
+        await statusRef.set({
+            last_attempt, ok: false, error: String(e?.message ?? e),
+            trigger, duration_ms: Date.now() - started,
+        }, { merge: true });
+        throw e;
+    }
 }
 async function runPoll() {
-    const configSnap = await db.doc("config/scraper").get();
-    if (!configSnap.exists)
-        throw new Error("No config/scraper document found");
-    const { galas } = configSnap.data();
+    const galas = await loadGalas();
     const today = todayLondon();
     const active = galas.filter((g) => g.race_dates.includes(today));
     if (!active.length) {
         console.log(`No galas scheduled for today (${today})`);
         return { skipped: true, date: today };
     }
-    const results = await Promise.allSettled(active.map((g) => pollGala(g.gala_id, g.base_url)));
+    const results = await Promise.allSettled(active.map((g) => pollGala(g, "schedule")));
     const summary = active.map((g, i) => {
         const r = results[i];
         if (r.status === "fulfilled")
-            return { gala: g.gala_id, events: r.value };
+            return { gala: g.gala_id, events: r.value.result_events };
         console.error(`Failed to poll galas/${g.gala_id}:`, r.reason);
         return { gala: g.gala_id, error: String(r.reason) };
     });
     console.log(`Poll complete for ${today}:`, JSON.stringify(summary));
     return { date: today, galas: summary };
 }
+async function isAdminEmail(email) {
+    if (!email)
+        return false;
+    const snap = await db.doc("config/admins").get();
+    const emails = snap.data()?.emails ?? [];
+    return emails.map((e) => e.toLowerCase()).includes(email.toLowerCase());
+}
 // Production: runs on schedule
 exports.pollSwimResults = (0, scheduler_1.onSchedule)({ schedule: "every 5 minutes", timeZone: "Europe/London", region: "europe-west2" }, async () => {
     await runPoll();
+});
+// Admin panel: scrape a single gala immediately, regardless of race_dates
+exports.scrapeGalaNow = (0, https_1.onCall)({ region: "europe-west2", timeoutSeconds: 300 }, async (request) => {
+    const token = request.auth?.token;
+    if (!token)
+        throw new https_1.HttpsError("unauthenticated", "Sign in required");
+    if (!token.email_verified || !(await isAdminEmail(token.email))) {
+        throw new https_1.HttpsError("permission-denied", "Admins only");
+    }
+    const galaId = request.data?.gala_id;
+    if (typeof galaId !== "string" || !galaId) {
+        throw new https_1.HttpsError("invalid-argument", "gala_id is required");
+    }
+    const gala = (await loadGalas()).find((g) => g.gala_id === galaId);
+    if (!gala)
+        throw new https_1.HttpsError("not-found", `No gala "${galaId}" in config/scraper`);
+    try {
+        return await pollGala(gala, "manual");
+    }
+    catch (e) {
+        throw new https_1.HttpsError("internal", String(e?.message ?? e));
+    }
 });
 // Dev: callable via HTTP so the emulator can trigger it without Pub/Sub
 exports.pollSwimResultsHttp = (0, https_1.onRequest)(async (_req, res) => {

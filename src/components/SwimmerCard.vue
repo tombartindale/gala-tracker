@@ -5,6 +5,10 @@
         <h2 class="swimmer-name">
           {{ data.displayName }}
           <span v-if="data.isRelay" class="relay-badge">Relay</span>
+          <button v-if="canFollow" :class="['follow-btn', { following }]" :aria-pressed="following"
+            :title="following ? 'Unfollow' : 'Follow this swimmer'" @click="$emit('toggleFollow')">
+            {{ following ? '★ Following' : '☆ Follow' }}
+          </button>
         </h2>
         <p class="swimmer-club">
           <span v-if="data.club" class="club-badge" @click="$emit('filterClub', data.club)">{{ data.club }}</span>
@@ -124,8 +128,10 @@ const props = defineProps<{
   data: SwimmerData
   heatSchedule: HeatScheduleItem[]
   ageGroupCounts: Record<string, Record<string, number>>
+  canFollow?: boolean
+  following?: boolean
 }>()
-defineEmits<{ filterClub: [club: string] }>()
+defineEmits<{ filterClub: [club: string]; toggleFollow: [] }>()
 
 const completedRaces = computed(() => props.data.results.filter(r => r.time && !r.time.includes('DQ') && !r.time.includes('DNA')).length)
 const goldCount = computed(() => props.data.results.filter(r => r.place === '1').length)
@@ -295,4 +301,7 @@ function placeClass(place: string) {
   .timeline-section { padding: 14px; }
   .eta-display { padding: 10px; }
 }
+.follow-btn { margin-left: 10px; background: transparent; border: 1px solid rgba(255,193,7,0.5); color: #ffc107; border-radius: 6px; padding: 2px 10px; font-size: 0.8rem; font-weight: 500; cursor: pointer; vertical-align: middle; }
+.follow-btn:hover { background: rgba(255,193,7,0.12); }
+.follow-btn.following { background: rgba(255,193,7,0.2); }
 </style>

@@ -1,14 +1,26 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import App from './App.vue'
+import GalaView from './views/GalaView.vue'
+import { waitForAuth, isAdminNow } from './composables/useAuth'
 
-export default createRouter({
+const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', name: 'home', component: App },
-    { path: '/swimmer/:name', name: 'swimmer', component: App },
-    { path: '/club/:club', name: 'club', component: App },
-    { path: '/gala/:galaId', name: 'gala', component: App },
-    { path: '/gala/:galaId/swimmer/:name', name: 'gala-swimmer', component: App },
-    { path: '/gala/:galaId/club/:club', name: 'gala-club', component: App },
+    { path: '/', name: 'home', component: GalaView },
+    { path: '/swimmer/:name', name: 'swimmer', component: GalaView },
+    { path: '/club/:club', name: 'club', component: GalaView },
+    { path: '/gala/:galaId', name: 'gala', component: GalaView },
+    { path: '/gala/:galaId/swimmer/:name', name: 'gala-swimmer', component: GalaView },
+    { path: '/gala/:galaId/club/:club', name: 'gala-club', component: GalaView },
+    { path: '/me', name: 'me', component: () => import('./views/MeView.vue') },
+    { path: '/admin', name: 'admin', component: () => import('./views/AdminView.vue'), meta: { admin: true } },
   ],
 })
+
+// UI-only guard — Firestore rules and the callable function enforce admin access server-side
+router.beforeEach(async to => {
+  if (!to.meta.admin) return true
+  await waitForAuth()
+  return isAdminNow() ? true : { name: 'home' }
+})
+
+export default router

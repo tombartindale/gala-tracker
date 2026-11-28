@@ -1,11 +1,49 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Frontend reads config and gala data directly — no client writes
-    match /config/{doc} {
+
+    // Signed in with a verified Google email that is on the config/admins whitelist
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower()
+           in get(/databases/$(database)/documents/config/admins).data.emails;
+    }
+
+    // Gala list: public read (the app needs it), admin write
+    match /config/scraper {
       allow read: if true;
+      allow write: if isAdmin()
+        && request.resource.data.keys().hasOnly(['galas'])
+        && request.resource.data.galas is list;
+    }
+
+    // Admin whitelist: admins only; must never be emptied (prevents locking everyone out)
+    match /config/admins {
+      allow read: if isAdmin();
+      allow write: if isAdmin()
+        && request.resource.data.keys().hasOnly(['emails'])
+        && request.resource.data.emails is list
+        && request.resource.data.emails.size() > 0;
+    }
+
+    // NB: no wildcard /config/{doc} rule — rules are OR'ed, so one would expose config/admins.
+
+    // Scraper health, written by the function
+    match /scrape_status/{galaId} {
+      allow read: if isAdmin();
       allow write: if false;
     }
+
+    // Per-user preferences (home club, followed swimmers)
+    match /users/{uid} {
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['club', 'swimmers', 'updated_at'])
+        && (!('swimmers' in request.resource.data) || (request.resource.data.swimmers is list && request.resource.data.swimmers.size() <= 200));
+    }
+
+    // Scraped data: public read, written only by the function (admin SDK)
     match /galas/{galaId} {
       allow read: if true;
       allow write: if false;
